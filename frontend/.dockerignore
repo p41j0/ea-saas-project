@@ -1,0 +1,43 @@
+# =============================================================================
+# Dipakai oleh build service `frontend` (context = ./frontend).
+# Aturan di sini bersifat lokal untuk direktori frontend; root .dockerignore
+# tidak berlaku untuk service ini karena context-nya berbeda.
+# =============================================================================
+
+# node_modules hasil `npm install` di host (Windows) tidak boleh masuk image
+# Linux: native modul (bcrypt) ter-build untuk platform yang salah.
+# Dockerfile membangun ulang dengan `npm ci`.
+node_modules
+
+# .next hasil `next build` lokal ikut menimpa cache image dan bisa membawa
+# NEXT_PUBLIC_* yang salah (dibake saat build host, bukan saat build image).
+# Stage runner menyalin .next MILIK IMAGE (COPY --from=builder), jadi buang
+# yang dari host.
+.next
+out
+swc-\*
+
+# Manifest TypeScript / cache incremental.
+*.tsbuildinfo
+
+# Secret lokal tidak boleh ter-bake ke layer image.
+.env
+.env.*
+!.env.example
+
+# Editor / OS / log.
+.vscode
+.idea
+.DS_Store
+npm-debug.log*
+*.log
+coverage/
+test-results/
+playwright-report/
+
+# Dokumentasi repo (di luar context frontend, tapi tetap ditulis supaya
+# kalau context berubah tidak ikut terbawa).
+docs/
+mql5/
+nginx/
+certbot/

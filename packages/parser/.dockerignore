@@ -1,0 +1,18 @@
+# node_modules hasil `npm install` di mesin host (Windows) tidak boleh ikut ke
+# image Linux: binary/Chromium-nya tidak cocok dan ukurannya ~100 MB.
+node_modules
+
+# dist dibangun ulang di Dockerfile.
+dist
+*.tsbuildinfo
+
+.git
+.env
+.env.*
+!.env.example
+Dockerfile
+.dockerignore
+npm-debug.log*
+*.log
+coverage/
+.DS_Store

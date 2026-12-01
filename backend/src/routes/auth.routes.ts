@@ -1,0 +1,46 @@
+import { Router } from 'express';
+import {
+  register,
+  login,
+  me,
+  changePassword,
+} from '../controllers/auth.controller';
+import { authenticateJWT } from '../middleware/auth';
+import { body } from 'express-validator';
+
+const router = Router();
+
+router.post(
+  '/register',
+  [
+    body('email').isEmail().normalizeEmail(),
+    body('password').isLength({ min: 6 }),
+    body('full_name').optional().trim(),
+    // `role` tidak divalidasi di sini: registrasi publik selalu membuat
+    // pengguna biasa. Perubahan role hanya lewat PUT /api/admin/users/:id/role.
+  ],
+  register
+);
+
+router.post(
+  '/login',
+  [
+    body('email').isEmail().normalizeEmail(),
+    body('password').notEmpty(),
+  ],
+  login
+);
+
+router.get('/me', authenticateJWT, me);
+
+router.post(
+  '/change-password',
+  authenticateJWT,
+  [
+    body('current_password').notEmpty(),
+    body('new_password').isLength({ min: 6 }),
+  ],
+  changePassword
+);
+
+export default router;

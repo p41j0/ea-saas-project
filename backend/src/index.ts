@@ -1,0 +1,102 @@
+// dotenv dimuat PALING AWAL. middleware/auth.ts melempar Error saat JWT_SECRET
+// belum ada pada saat modul di-import, sedangkan import modul rute berjalan
+// sebelum baris kode manapun di file ini dieksekusi.
+import 'dotenv/config';
+
+import express, { Request, Response, NextFunction } from 'express';
+import cors from 'cors';
+import helmet from 'helmet';
+import rateLimit from 'express-rate-limit';
+import { pool } from './db';
+import { errorHandler } from './middleware/error';
+import { authenticateJWT } from './middleware/auth';
+import licenseRoutes from './routes/license.routes';
+import authRoutes from './routes/auth.routes';
+import userRoutes from './routes/user.routes';
+import adminRoutes from './routes/admin.routes';
+import paymentRoutes from './routes/payment.routes';
+import brokerRoutes from './routes/broker.routes';
+import backtestRoutes from './routes/backtest.routes';
+
+const app = express();
+const PORT = process.env.PORT || 4000;
+
+// FRONTEND_URL digunakan untuk CORS allowlist
+const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:3000';
+
+// Trust proxy diatur ke 1 karena app berada di belakang nginx reverse proxy.
+// Ini penting untuk express-rate-limit menghitung limit per-IP pengguna
+// sebenar, bukan per-IP nginx proxy (yang sama untuk semua request).
+app.set('trust proxy', 1);
+
+// Global rate limiter
+const globalLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 100,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Terlalu banyak permintaan, coba lagi nanti' },
+  // Trust proxy diperlukan agar X-Forwarded-For diproses dengan benar
+  trustProxy: true,
+});
+
+app.use(helmet());
+// CORS hanya mengizinkan origin dari FRONTEND_URL
+app.use(cors({
+  origin: frontendUrl,
+  credentials: true,
+  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization'],
+}));
+app.use(globalLimiter);
+
+// Middleware untuk menyimpan raw body untuk verifikasi webhook signature.
+// Webhook routes membutuhkan body mentah untuk HMAC/MD5 verification.
+app.use((req: Request, res: Response, next: NextFunction) => {
+  if (req.headers['content-type']?.includes('application/json')) {
+    let data = '';
+    req.setEncoding('utf8');
+    req.on('data', chunk => { data += chunk; });
+    req.on('end', () => {
+      (req as any).rawBody = data;
+      next();
+    });
+  } else {
+    next();
+  }
+});
+
+app.use(express.json({ limit: '10mb' }));
+app.use(express.urlencoded({ extended: true }));
+
+// Health check
+app.get('/health', (_req, res) => {
+  res.json({ status: 'ok', timestamp: new Date().toISOString() });
+});
+
+// Routes
+app.use('/api/auth', authRoutes);
+app.use('/api/users', authenticateJWT, userRoutes);
+app.use('/api/license', licenseRoutes);
+app.use('/api/payments', authenticateJWT, paymentRoutes);
+app.use('/api/brokers', brokerRoutes);
+app.use('/api/backtest', authenticateJWT, backtestRoutes);
+app.use('/api/admin', authenticateJWT, adminRoutes);
+
+// Error handler
+app.use(errorHandler);
+
+// Database connection test on startup
+pool.query('SELECT NOW()')
+  .then(() => {
+    console.log('Database connected');
+    app.listen(PORT, () => {
+      console.log(`Backend running on port ${PORT}`);
+    });
+  })
+  .catch((err) => {
+    console.error('Database connection failed:', err);
+    process.exit(1);
+  });
+
+export default app;

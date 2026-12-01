@@ -1,0 +1,243 @@
+openapi: 3.0.3
+info:
+  title: EA SaaS License Validation API
+  version: 1.0.0
+  description: |
+    API untuk validasi lisensi Expert Advisor (EA) MetaTrader melalui WebRequest.
+    Endpoint ini digunakan oleh EA pada terminal MetaTrader untuk memverifikasi
+    kunci lisensi sebelum mengizinkan trading.
+  contact:
+    name: EA SaaS Support
+    email: support@easaas.local
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+
+servers:
+  - url: https://api.easaas.local/v1
+    description: Production server
+  - url: http://localhost:4000/api
+    description: Development server
+
+tags:
+  - name: License
+    description: Operasi validasi dan manajemen lisensi EA
+
+paths:
+  /license/validate:
+    post:
+      summary: Validasi kunci lisensi untuk akun trading
+      operationId: validateLicense
+      tags: [License]
+      description: |
+        Memverifikasi apakah kunci lisensi valid untuk akun trading tertentu.
+        Jika akun belum terdaftar dan masih ada kuota, akun akan otomatis ditambahkan
+        sebagai bound account.
+      security:
+        - ApiKeyAuth: []
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - license_key
+                - account_number
+              properties:
+                license_key:
+                  type: string
+                  description: Kunci lisensi unik yang diterbitkan admin
+                  example: "EA-LIC-01ABCD23EFGH"
+                account_number:
+                  type: string
+                  description: Nomor akun MetaTrader yang akan divalidasi
+                  example: "12345678"
+                ea_id:
+                  type: string
+                  format: uuid
+                  description: ID EA yang dilisensikan (opsional)
+                  example: "550e8400-e29b-41d4-a716-446655440000"
+                version:
+                  type: string
+                  description: Versi EA (opsional)
+                  example: "1.2.0"
+      responses:
+        '200':
+          description: Lisensi valid
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - success
+                  - license_key
+                  - account_number
+                  - max_accounts
+                  - bound_accounts
+                  - is_lifetime
+                  - message
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  license_key:
+                    type: string
+                    example: "EA-LIC-01ABCD23EFGH"
+                  account_number:
+                    type: string
+                    example: "12345678"
+                  ea_id:
+                    type: string
+                    format: uuid
+                    example: "550e8400-e29b-41d4-a716-446655440000"
+                  max_accounts:
+                    type: integer
+                    example: 2
+                  bound_accounts:
+                    type: array
+                    items:
+                      type: string
+                    example: ["12345678", "87654321"]
+                  expires_at:
+                    type: string
+                    format: date-time
+                    nullable: true
+                    example: "2025-12-31T23:59:59Z"
+                  is_lifetime:
+                    type: boolean
+                    example: false
+                  message:
+                    type: string
+                    example: "Lisensi valid"
+        '400':
+          description: Input tidak valid
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: false
+                  message:
+                    type: string
+                    example: "Input tidak valid"
+                  errors:
+                    type: array
+        '401':
+          description: Lisensi tidak ditemukan atau tidak valid
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: false
+                  message:
+                    type: string
+                    example: "Kunci lisensi tidak ditemukan"
+                  expires_at:
+                    type: string
+                    nullable: true
+        '403':
+          description: Akses ditolak (akun melebihi batas, dicabut, expired)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: false
+                  message:
+                    type: string
+                    example: "Jumlah akun telah mencapai batas maksimal"
+                  expires_at:
+                    type: string
+                    nullable: true
+                  max_accounts:
+                    type: integer
+                    example: 1
+        '429':
+          description: Terlalu banyak permintaan (rate limiting)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: false
+                  message:
+                    type: string
+                    example: "Terlalu banyak permintaan validasi, coba lagi nanti"
+        '500':
+          description: Kesalahan server internal
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: false
+                  message:
+                    type: string
+                    example: "Terjadi kesalahan server"
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      format: jwt
+      description: Token JWT yang diterima setelah login
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: API key untuk otentikasi server-to-server
+
+  schemas:
+    LicenseValidationRequest:
+      type: object
+      required:
+        - license_key
+        - account_number
+      properties:
+        license_key:
+          type: string
+        account_number:
+          type: string
+        ea_id:
+          type: string
+          format: uuid
+        version:
+          type: string
+
+    LicenseValidationResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+        license_key:
+          type: string
+        account_number:
+          type: string
+        max_accounts:
+          type: integer
+        bound_accounts:
+          type: array
+          items:
+            type: string
+        expires_at:
+          type: string
+          format: date-time
+          nullable: true
+        is_lifetime:
+          type: boolean
+        message:
+          type: string

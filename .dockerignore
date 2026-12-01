@@ -1,0 +1,41 @@
+# =============================================================================
+# Dipakai oleh build dengan context = root repo (service `backend`).
+# Aturan ini TIDAK berlaku untuk service frontend / parser-worker yang
+# context-nya per-direktori; keduanya punya .dockerignore sendiri.
+# =============================================================================
+
+# node_modules host (Windows) tidak boleh masuk image Linux.
+**/node_modules
+
+# Backend dan parser dikompilasi ulang di image (RUN npm run build di
+# backend/Dockerfile stage `build`), jadi dist hasil build host tidak perlu
+# ikut ke context.
+backend/dist
+packages/parser/dist
+
+# Jangan menulis pola `**/dist` tanpa mengecek backend/Dockerfile: image
+# backend menyalin packages/parser dari stage build (sudah berisi dist hasil
+# `npm run build` di image), bukan dari host.
+.next
+**/*.tsbuildinfo
+coverage/
+
+# Secret dan file lokal tidak boleh ter-bake ke image.
+.env
+.env.*
+!.env.example
+
+.git
+.gitignore
+.vscode
+.idea
+.DS_Store
+npm-debug.log*
+*.log
+
+# Tidak dibutuhkan oleh image API.
+docs/
+mql5/
+nginx/
+certbot/
+docker-compose.yml

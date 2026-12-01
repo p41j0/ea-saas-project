@@ -1,0 +1,66 @@
+{
+  "header": {
+    "symbol": "EURUSD",
+    "timeframe": "H1",
+    "period_from": "2024.01.01",
+    "period_to": "2024.12.31",
+    "deposit": 10000,
+    "leverage": "1:100"
+  },
+  "input_parameters": {},
+  "statistics": {
+    "net_profit": 3250.5,
+    "gross_profit": 5400,
+    "gross_loss": -2149.5,
+    "profit_factor": 1.85,
+    "expected_payoff": 15.48,
+    "drawdown_absolute": 1200,
+    "drawdown_maximal": 1200,
+    "drawdown_relative": 12,
+    "recovery_factor": 4.2,
+    "sharpe_ratio": 1.1,
+    "total_trades": 210,
+    "profit_trades": 136,
+    "loss_trades": 74,
+    "win_rate": 64.76190476190476
+  },
+  "deals": [
+    {
+      "ticket": "101",
+      "time": "2024-01-03 10:00:00",
+      "type": "buy",
+      "price": 1.085,
+      "lots": 0.1,
+      "sl": null,
+      "tp": null,
+      "profit": 45,
+      "balance": 10045,
+      "comment": undefined
+    },
+    {
+      "ticket": "102",
+      "time": "2024-01-04 14:30:00",
+      "type": "sell",
+      "price": 1.082,
+      "lots": 0.1,
+      "sl": null,
+      "tp": null,
+      "profit": -20,
+      "balance": 10025,
+      "comment": undefined
+    },
+    {
+      "ticket": "103",
+      "time": "2024-01-05 09:15:00",
+      "type": "buy",
+      "price": 1.088,
+      "lots": 0.1,
+      "sl": null,
+      "tp": null,
+      "profit": 50,
+      "balance": 10075,
+      "comment": undefined
+    }
+  ],
+  "raw_file_valid": true
+}
