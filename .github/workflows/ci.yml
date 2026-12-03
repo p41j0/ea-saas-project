@@ -54,6 +54,10 @@ jobs:
         working-directory: packages/parser
         run: npm ci
 
+      - name: Build parser
+        working-directory: packages/parser
+        run: npm run build
+
       - name: TypeScript check backend
         working-directory: backend
         run: ./node_modules/.bin/tsc --noEmit
@@ -65,10 +69,6 @@ jobs:
       - name: TypeScript check parser
         working-directory: packages/parser
         run: ./node_modules/.bin/tsc --noEmit
-
-      - name: Build parser
-        working-directory: packages/parser
-        run: npm run build
 
       - name: Build frontend
         working-directory: frontend
@@ -97,7 +97,7 @@ jobs:
 
       - name: Lint backend
         working-directory: backend
-        run: npx eslint src/**/*.ts --ext .ts --max-warnings=0 || true
+        run: npx eslint src/**/*.ts --ext .ts --max-warnings=0
 
   test:
     needs: build
