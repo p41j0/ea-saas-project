@@ -97,7 +97,7 @@ jobs:
 
       - name: Lint backend
         working-directory: backend
-        run: npx eslint src/**/*.ts --ext .ts --max-warnings=0
+        run: npm ci && npx eslint src/**/*.ts --ext .ts --max-warnings=0
 
   test:
     needs: build
@@ -118,4 +118,4 @@ jobs:
 
       - name: Run parser tests
         working-directory: packages/parser
-        run: npm test
+        run: npm ci && npm test
