@@ -25,10 +25,6 @@ const GRADE_COLORS: Record<string, string> = {
   D: 'bg-red-100 text-red-800',
 };
 
-export const metadata = {
-  title: 'Katalog EA - EA SaaS',
-};
-
 export default function EaCatalogPage() {
   const [eas, setEas] = useState<EA[]>([]);
   const [loading, setLoading] = useState(true);

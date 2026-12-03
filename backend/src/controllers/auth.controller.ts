@@ -8,6 +8,37 @@ import {
 } from '../middleware/auth';
 import { logAudit } from '../utils/audit';
 
+/**
+ * Opsi cookie `token` yang di-set backend.
+ * Secure hanya di production (lebih dulu aktifkan HTTPS per P1-1);
+ * SameSite=Lax untuk development.
+ */
+function setTokenCookie(res: Response, token: string): void {
+  const isProd = process.env.NODE_ENV === 'production';
+  const parts = [
+    'token=' + token,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    isProd ? 'Secure' : '',
+    'Max-Age=' + 7 * 24 * 60 * 60, // 7 hari, selaras dengan JWT_EXPIRES_IN default
+  ];
+  res.append('Set-Cookie', parts.filter(Boolean).join('; '));
+}
+
+function clearTokenCookie(res: Response): void {
+  const isProd = process.env.NODE_ENV === 'production';
+  const parts = [
+    'token=',
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    isProd ? 'Secure' : '',
+    'Max-Age=0',
+  ];
+  res.append('Set-Cookie', parts.filter(Boolean).join('; '));
+}
+
 export async function register(req: Request, res: Response) {
   const errors = validationResult(req);
   if (!errors.isEmpty()) {
@@ -53,9 +84,10 @@ export async function register(req: Request, res: Response) {
       role: user.role,
     });
 
+    setTokenCookie(res, token);
+
     return res.status(201).json({
       user: { id: user.id, email: user.email, full_name: user.full_name, role: user.role },
-      token,
     });
   } catch (err: any) {
     console.error(err);
@@ -120,14 +152,20 @@ export async function login(req: Request, res: Response) {
       role: user.role,
     });
 
+    setTokenCookie(res, token);
+
     return res.json({
       user: { id: user.id, email: user.email, full_name: user.full_name, role: user.role },
-      token,
     });
   } catch (err: any) {
     console.error(err);
     return res.status(500).json({ error: 'Gagal login' });
   }
+}
+
+export async function logout(_req: Request, res: Response) {
+  clearTokenCookie(res);
+  return res.json({ message: 'Berhasil keluar' });
 }
 
 export async function me(req: Request, res: Response) {

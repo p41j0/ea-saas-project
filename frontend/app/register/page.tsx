@@ -1,14 +1,12 @@
 'use client';
 
-import { useState } from 'react';
+import { Suspense, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { post } from '@/lib/api';
 
-export const metadata = {
-  title: 'Daftar - EA SaaS',
-};
+export const dynamic = 'force-dynamic';
 
-export default function RegisterPage() {
+function RegisterBody() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const [email, setEmail] = useState('');
@@ -17,7 +15,6 @@ export default function RegisterPage() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
-  // Redirect setelah register (jika ada callback URL)
   const callbackUrl = searchParams.get('callbackUrl') || '/dashboard';
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
@@ -31,7 +28,6 @@ export default function RegisterPage() {
         { email, password, full_name: fullName }
       );
 
-      // Token otomatis diset sebagai cookie di backend (Set-Cookie header)
       router.push(callbackUrl);
     } catch (err: any) {
       setError(err.message || 'Gagal mendaftar. Email mungkin sudah terdaftar.');
@@ -51,7 +47,7 @@ export default function RegisterPage() {
             Bergabung dengan EA SaaS dan mulai trading bersama EA profesional.
           </p>
         </div>
-        
+
         {error && (
           <div className="rounded-md bg-red-100 p-3 text-sm text-red-700">
             {error}
@@ -129,5 +125,13 @@ export default function RegisterPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+export default function RegisterPage() {
+  return (
+    <Suspense fallback={<div>Memuat...</div>}>
+      <RegisterBody />
+    </Suspense>
   );
 }

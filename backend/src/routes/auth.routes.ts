@@ -4,6 +4,7 @@ import {
   login,
   me,
   changePassword,
+  logout,
 } from '../controllers/auth.controller';
 import { authenticateJWT } from '../middleware/auth';
 import { body } from 'express-validator';
@@ -42,5 +43,7 @@ router.post(
   ],
   changePassword
 );
+
+router.post('/logout', authenticateJWT, logout);
 
 export default router;

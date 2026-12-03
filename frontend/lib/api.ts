@@ -25,19 +25,17 @@ export async function apiRequest(
   endpoint: string,
   options: RequestInit = {}
 ): Promise<Response> {
-  const token = typeof document !== 'undefined' ? document.cookie.match(/token=([^;]+)/)?.[1] : undefined;
-
+  // Autentikasi melalui cookie `token` (HttpOnly) yang dikirim otomatis
+  // browser dengan `credentials: 'include'`. Tidak ada pembacaan
+  // `document.cookie` di sisi klien dan tidak ada header Authorization.
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     ...toHeaderRecord(options.headers),
   };
 
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
-  }
-
   return fetch(`${API_URL}${endpoint}`, {
     ...options,
+    credentials: 'include',
     headers,
   });
 }

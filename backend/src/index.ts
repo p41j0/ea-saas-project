@@ -36,8 +36,6 @@ const globalLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Terlalu banyak permintaan, coba lagi nanti' },
-  // Trust proxy diperlukan agar X-Forwarded-For diproses dengan benar
-  trustProxy: true,
 });
 
 app.use(helmet());
@@ -69,6 +67,23 @@ app.use((req: Request, res: Response, next: NextFunction) => {
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));
 
+// Parser cookie sederhana (mengisi req.cookies) agar authenticateJWT
+// bisa membaca cookie `token` tanpa dependensi cookie-parser.
+app.use((_req: Request, res: Response, next: NextFunction) => {
+  const cookies: Record<string, string> = {};
+  const header = _req.headers.cookie;
+  if (header) {
+    for (const pair of header.split(';')) {
+      const [key, ...valParts] = pair.split('=');
+      if (key) {
+        cookies[key.trim()] = valParts.join('=').trim();
+      }
+    }
+  }
+  (_req as any).cookies = cookies;
+  next();
+});
+
 // Health check
 app.get('/health', (_req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
@@ -78,7 +93,7 @@ app.get('/health', (_req, res) => {
 app.use('/api/auth', authRoutes);
 app.use('/api/users', authenticateJWT, userRoutes);
 app.use('/api/license', licenseRoutes);
-app.use('/api/payments', authenticateJWT, paymentRoutes);
+app.use('/api/payments', paymentRoutes);
 app.use('/api/brokers', brokerRoutes);
 app.use('/api/backtest', authenticateJWT, backtestRoutes);
 app.use('/api/admin', authenticateJWT, adminRoutes);

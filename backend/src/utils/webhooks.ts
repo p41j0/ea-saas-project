@@ -19,6 +19,39 @@ export interface WebhookVerificationResult {
 const TIMESTAMP_TOLERANCE_MINUTES = 5;
 
 /**
+ * Perbandingan konstanta-waktu yang aman terhadap panjang berbeda.
+ * timingSafeEqual melempar jika panjang buffer berbeda, sehingga panjang
+ * dicek terlebih dahulu. Representasi hex dinormalisasi ke lowercase sebelum
+ * dibandingkan agar case tidak mempengaruhi hasil.
+ */
+function constantTimeHexEqual(a: string | undefined, b: string | undefined): boolean {
+  if (!a || !b) {
+    return false;
+  }
+  const aBuf = Buffer.from(a.toLowerCase(), 'hex');
+  const bBuf = Buffer.from(b.toLowerCase(), 'hex');
+  if (aBuf.length !== bBuf.length) {
+    return false;
+  }
+  return crypto.timingSafeEqual(aBuf, bBuf);
+}
+
+/**
+ * Perbandingan konstanta-waktu untuk string mentah (token) dengan cek panjang.
+ */
+function constantTimeEqual(a: string | undefined, b: string | undefined): boolean {
+  if (!a || !b) {
+    return false;
+  }
+  const aBuf = Buffer.from(a);
+  const bBuf = Buffer.from(b);
+  if (aBuf.length !== bBuf.length) {
+    return false;
+  }
+  return crypto.timingSafeEqual(aBuf, bBuf);
+}
+
+/**
  * Verifikasi signature webhook Stripe menggunakan HMAC-SHA256.
  * 
  * Cara kerja:
@@ -79,8 +112,8 @@ export function verifyStripeWebhook(
     .update(signedPayload)
     .digest('hex');
 
-  // Bandingkan dengan timing-safe comparison
-  if (crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expectedSignature))) {
+  // Bandingkan dengan timing-safe comparison (hex ternormalisasi)
+  if (constantTimeHexEqual(signature, expectedSignature)) {
     const providerPaymentId = extractStripePaymentId(body);
     return { valid: true, providerPaymentId };
   }
@@ -129,7 +162,7 @@ export function verifyMidtransWebhook(
   const stringToHash = `${orderId}${status}${grossAmount}${callbackKey}`;
   const expectedSignature = crypto.createHash('md5').update(stringToHash).digest('hex');
 
-  if (crypto.timingSafeEqual(Buffer.from(midtransSignature), Buffer.from(expectedSignature))) {
+  if (constantTimeHexEqual(midtransSignature, expectedSignature)) {
     const providerPaymentId = extractMidtransPaymentId(payload);
     return { valid: true, providerPaymentId };
   }
@@ -160,7 +193,7 @@ export function verifyXenditWebhook(
     return { valid: false, error: 'Header X-Callback-Token tidak ditemukan' };
   }
 
-  if (crypto.timingSafeEqual(Buffer.from(callbackToken), Buffer.from(webhookCallbackToken))) {
+  if (constantTimeEqual(callbackToken, webhookCallbackToken)) {
     return { valid: true, providerPaymentId: undefined };
   }
 

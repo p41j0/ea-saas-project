@@ -1,14 +1,12 @@
 'use client';
 
-import { useState } from 'react';
+import { Suspense, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { post } from '@/lib/api';
 
-export const metadata = {
-  title: 'Login - EA SaaS',
-};
+export const dynamic = 'force-dynamic';
 
-export default function LoginPage() {
+function LoginBody() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const [email, setEmail] = useState('');
@@ -16,7 +14,6 @@ export default function LoginPage() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
-  // Redirect setelah login (jika ada callback URL)
   const callbackUrl = searchParams.get('callbackUrl') || '/dashboard';
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
@@ -30,7 +27,6 @@ export default function LoginPage() {
         { email, password }
       );
 
-      // Token otomatis diset sebagai cookie di backend (Set-Cookie header)
       router.push(callbackUrl);
     } catch (err: any) {
       setError(err.message || 'Email atau password salah');
@@ -53,7 +49,7 @@ export default function LoginPage() {
             </a>
           </p>
         </div>
-        
+
         {error && (
           <div className="rounded-md bg-red-100 p-3 text-sm text-red-700">
             {error}
@@ -107,5 +103,13 @@ export default function LoginPage() {
         </form>
       </div>
     </div>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense fallback={<div>Memuat...</div>}>
+      <LoginBody />
+    </Suspense>
   );
 }

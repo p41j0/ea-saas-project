@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { pool } from '../db';
 import { logAudit } from '../utils/audit';
+import { randomBytes } from 'crypto';
 import {
   verifyStripeWebhook,
   verifyMidtransWebhook,
@@ -12,15 +13,39 @@ import {
 export async function createCheckout(req: Request, res: Response) {
   const authReq = req as any;
   const userId = authReq.user?.id;
-  const { ea_id, plan, amount, currency, provider } = req.body;
+  const { ea_id, plan, currency, provider } = req.body;
+
+  // Validasi enum plan dan format currency dari sisi server
+  const VALID_PLANS: string[] = ['monthly', 'yearly', 'lifetime'];
+  if (!plan || typeof plan !== 'string' || !VALID_PLANS.includes(plan)) {
+    return res.status(400).json({ error: 'Plan tidak valid' });
+  }
+  if (!currency || typeof currency !== 'string' || !/^[A-Z]{3}$/.test(currency)) {
+    return res.status(400).json({ error: 'Currency tidak valid' });
+  }
+  if (!provider || typeof provider !== 'string') {
+    return res.status(400).json({ error: 'Provider wajib diisi' });
+  }
+
+  // Harga diambil dari server (eas.price), bukan dari body klien
+  const eaResult = await pool.query('SELECT id, price, currency FROM eas WHERE id = $1', [ea_id]);
+  if (eaResult.rows.length === 0) {
+    return res.status(404).json({ error: 'EA tidak ditemukan' });
+  }
+  const ea = eaResult.rows[0];
+  const amount = ea.price;
+  const serverCurrency = ea.currency;
+
+  // provider_payment_id disimpan saat checkout agar webhook bisa mencocokkan pembayaran
+  const providerPaymentId = `pay_${crypto.randomUUID()}`;
 
   try {
     // Buat payment record
     const { rows: paymentRows } = await pool.query(
-      `INSERT INTO payments (user_id, ea_id, amount, currency, provider, status)
-       VALUES ($1, $2, $3, $4, $5, 'pending')
-       RETURNING id, invoice_number`,
-      [userId, ea_id ?? null, amount, currency ?? 'USD', provider]
+      `INSERT INTO payments (user_id, ea_id, amount, currency, provider, provider_payment_id, status)
+       VALUES ($1, $2, $3, $4, $5, $6, 'pending')
+       RETURNING id`,
+      [userId, ea_id, amount, serverCurrency, provider, providerPaymentId]
     );
 
     const payment = paymentRows[0];
@@ -44,7 +69,7 @@ export async function createCheckout(req: Request, res: Response) {
       action: 'payment_create',
       entityType: 'payment',
       entityId: payment.id,
-      newValues: { plan, amount, provider },
+      newValues: { plan, amount: ea.price, provider, provider_payment_id: providerPaymentId },
       ipAddress: req.ip,
       userAgent: req.headers['user-agent'],
     });
@@ -55,8 +80,11 @@ export async function createCheckout(req: Request, res: Response) {
     return res.json({
       payment_id: payment.id,
       invoice_number: invoiceNumber,
+      provider_payment_id: providerPaymentId,
       checkout_url: checkoutUrl,
       status: 'pending',
+      amount,
+      currency: serverCurrency,
     });
   } catch (err: any) {
     console.error(err);
@@ -132,10 +160,11 @@ export async function handleWebhook(req: Request, res: Response) {
     );
 
     if (rows.length === 0) {
-      // Payment tidak ditemukan - record webhook sebagai failed
+      // Payment tidak ditemukan - record webhook sebagai failed (idempoten)
       await pool.query(
         `INSERT INTO webhook_events (provider, provider_event_id, provider_payment_id, status, payload)
-         VALUES ($1, $2, $3, 'failed', $4)`,
+         VALUES ($1, $2, $3, 'failed', $4)
+         ON CONFLICT (provider, provider_event_id) DO NOTHING`,
         [provider, providerEventId, providerPaymentId, JSON.stringify(payload)]
       );
       return res.status(404).json({ error: 'Payment not found' });
@@ -227,26 +256,19 @@ function getPlanDuration(plan: string): number {
   return durations[plan] ?? 0;
 }
 
-function mapProviderStatus(status: string, provider: string): string {
-  const mapping: Record<string, Record<string, string>> = {
-    stripe: { succeeded: 'paid', failed: 'failed', pending: 'pending' },
-    midtrans: { capture: 'paid', deny: 'failed', pending: 'pending' },
-    xendit: { PAID: 'paid', FAILED: 'failed', PENDING: 'pending' },
-  };
-  return mapping[provider]?.[status] ?? 'failed';
-}
-
 async function activateSubscriptionAfterPayment(paymentId: string, userId: string, eaId: string): Promise<void> {
   // Mulai transaksi untuk memastikan konsistensi
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
 
-    // Dapatkan detail pembayaran untuk subscription info
+    // Dapatkan detail pembayaran untuk subscription info.
+    // Join melalui subscriptions.payment_id (diset saat checkout) bukan
+    // payments.subscription_id yang belum terpopulasi.
     const paymentResult = await client.query(
       `SELECT p.amount, s.plan
        FROM payments p
-       LEFT JOIN subscriptions s ON p.subscription_id = s.id
+       JOIN subscriptions s ON s.payment_id = p.id
        WHERE p.id = $1`,
       [paymentId]
     );
@@ -287,20 +309,23 @@ async function activateSubscriptionAfterPayment(paymentId: string, userId: strin
 }
 
 /**
- * Generate license key acak berbasis UUID.
+ * Generate license key acak menggunakan crypto.randomBytes (CSPRNG),
+ * bukan Math.random (PRNG tidak aman untuk kunci lisensi).
  */
 function generateLicenseKey(): string {
   const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+  const randomBuffer = randomBytes(16);
   const segments: string[] = [];
-  
-  // Generate 4 segments of 4 characters each
+
+  // Generate 4 segmenta dari 4 karakter, masing-masing diacak dari randomBytes
   for (let i = 0; i < 4; i++) {
     let segment = '';
     for (let j = 0; j < 4; j++) {
-      segment += chars.charAt(Math.floor(Math.random() * chars.length));
+      const idx = randomBuffer[i * 4 + j] % chars.length;
+      segment += chars.charAt(idx);
     }
     segments.push(segment);
   }
-  
-  return `EA-LIC-${segments.join('')}`;
+
+  return `EA-LIC-${segments.join('-')}`;
 }
