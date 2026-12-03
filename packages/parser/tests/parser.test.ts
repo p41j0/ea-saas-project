@@ -79,7 +79,7 @@ describe('MT4/MT5 HTML Parser', () => {
       // Puppeteer may not be available in all environments; just check structure
       expect(result).toHaveProperty('success');
       expect(result).toHaveProperty('error');
-    });
+    }, 60000);
   });
 
   describe('edge cases', () => {
