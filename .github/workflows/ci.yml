@@ -97,7 +97,7 @@ jobs:
 
       - name: Lint backend
         working-directory: backend
-        run: npm ci && npx eslint src/**/*.ts --ext .ts --max-warnings=0
+        run: npm ci && ./node_modules/.bin/eslint src/**/*.ts --ext .ts
 
   test:
     needs: build

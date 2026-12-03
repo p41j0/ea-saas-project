@@ -5,7 +5,6 @@ import {
   getMyLicenses,
   getMySubscriptions,
 } from '../controllers/user.controller';
-import { authenticateJWT, requireRole } from '../middleware/auth';
 
 const router = Router();
 

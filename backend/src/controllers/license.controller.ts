@@ -10,7 +10,7 @@ export async function validateLicense(req: AuthRequest, res: Response) {
     return res.status(400).json({ success: false, message: 'Input tidak valid', errors: errors.array() });
   }
 
-  const { license_key, account_number, ea_id, version } = req.body;
+  const { license_key, account_number, ea_id } = req.body;
   const clientIp = req.ip;
 
   try {

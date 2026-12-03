@@ -1,6 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
-import { pool } from '../db';
 
 export interface AuthRequest extends Request {
   user?: AccessTokenPayload;
@@ -52,7 +51,7 @@ export function authenticateJWT(req: AuthRequest, res: Response, next: NextFunct
 
     req.user = decoded;
     next();
-  } catch (err) {
+  } catch {
     res.status(401).json({ error: 'Token tidak valid atau kedaluwarsa' });
   }
 }
