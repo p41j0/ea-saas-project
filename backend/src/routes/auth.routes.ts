@@ -8,11 +8,23 @@ import {
 } from '../controllers/auth.controller';
 import { authenticateJWT } from '../middleware/auth';
 import { body } from 'express-validator';
+import rateLimit from 'express-rate-limit';
 
 const router = Router();
 
+// Rate limit khusus auth: membatasi percobaan register/login per IP untuk
+// menekan brute-force dan pembuatan akun massal.
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Terlalu banyak percobaan, coba lagi nanti' },
+});
+
 router.post(
   '/register',
+  authLimiter,
   [
     body('email').isEmail().normalizeEmail(),
     body('password').isLength({ min: 6 }),
@@ -25,6 +37,7 @@ router.post(
 
 router.post(
   '/login',
+  authLimiter,
   [
     body('email').isEmail().normalizeEmail(),
     body('password').notEmpty(),

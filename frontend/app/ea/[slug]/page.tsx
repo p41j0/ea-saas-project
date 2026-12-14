@@ -3,24 +3,8 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { get } from '@/lib/api';
-
-interface EA {
-  id: string;
-  name: string;
-  slug: string;
-  description: string;
-  short_description: string;
-  price: number;
-  currency: string;
-  ea_score: number;
-  risk_grade: string;
-  is_featured: boolean;
-  tags: string[];
-  version: string;
-  preview_image_url?: string;
-  is_active: boolean;
-}
+import { get, post } from '@/lib/api';
+import type { EA } from '@/lib/types';
 
 const GRADE_COLORS: Record<string, string> = {
   A: 'bg-green-100 text-green-800',
@@ -30,9 +14,8 @@ const GRADE_COLORS: Record<string, string> = {
 };
 
 async function fetchEaBySlug(slug: string): Promise<EA | null> {
-  // TODO: API endpoint /api/eas/[slug] belum ada
-  // Return null untuk sekarang
-  return null;
+  const data = await get<{ ea: EA }>(`/api/eas/${slug}`);
+  return data.ea;
 }
 
 export default function EaDetailPage({ params }: { params: { slug: string } }) {
@@ -40,37 +23,64 @@ export default function EaDetailPage({ params }: { params: { slug: string } }) {
   const [ea, setEa] = useState<EA | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [buying, setBuying] = useState(false);
+  const [buyError, setBuyError] = useState('');
+
+  const handleCheckout = async () => {
+    if (!ea || buying) return;
+    setBuying(true);
+    setBuyError('');
+    try {
+      const res = await post<{
+        payment_id: string;
+        invoice_number: string;
+        provider_payment_id: string;
+        checkout_url: string;
+        status: string;
+      }>('/api/payments/checkout', {
+        ea_id: ea.id,
+        plan: 'lifetime',
+        currency: ea.currency,
+        provider: 'stripe',
+      });
+      // Backend mengembalikan checkout_url; arahkan pengguna ke sana.
+      window.location.href = res.checkout_url;
+    } catch (err: any) {
+      if (err.message?.includes('401')) {
+        router.push('/login?next=' + encodeURIComponent(`/ea/${ea.slug}`));
+      } else {
+        setBuyError(err.message || 'Gagal membuat checkout');
+      }
+    } finally {
+      setBuying(false);
+    }
+  };
 
   useEffect(() => {
+    let cancelled = false;
     const loadEa = async () => {
       setLoading(true);
       try {
-        // Mock data - ganti dengan API call nanti
-        const mockEa: EA = {
-          id: '1',
-          name: 'Golden Scalper EA',
-          slug: 'golden-scalper-ea',
-          description: 'Scalping EA profesional untuk XAUUSD pada timeframe M15 dengan sistem manajemen risiko canggih. Machine learning telah mengidentifikasi pola scalping dengan confidence tinggi.',
-          short_description: 'Scalping XAUUSD M15 dengan manajemen risiko canggih',
-          price: 99,
-          currency: 'USD',
-          ea_score: 88,
-          risk_grade: 'A',
-          is_featured: true,
-          tags: ['scalping', 'gold', 'M15'],
-          version: '1.2.0',
-          preview_image_url: '/images/preview/golden-scalper.png',
-          is_active: true,
-        };
-        setEa(mockEa);
+        const data = await fetchEaBySlug(params.slug);
+        if (cancelled) return;
+        setEa(data);
       } catch (err: any) {
-        setError(err.message || 'Gagal memuat data EA');
+        if (cancelled) return;
+        // Endpoint mengembalikan 404 bila EA tidak ditemukan.
+        if (err.message?.includes('404')) {
+          setError('EA tidak ditemukan');
+        } else {
+          setError(err.message || 'Gagal memuat data EA');
+        }
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     };
 
     loadEa();
+    return () => {
+      cancelled = true;
+    };
   }, [params.slug]);
 
   if (loading) {
@@ -156,11 +166,15 @@ export default function EaDetailPage({ params }: { params: { slug: string } }) {
             Anda bisa mengunduh file report lengkap setelah membeli EA ini.
           </p>
           
-          <button 
-            onClick={() => {/* TODO: Buka modal checkout */}}
-            className="w-full md:w-auto px-6 py-3 bg-primary text-primary-foreground rounded-lg font-medium hover:bg-primary/90 transition flex items-center justify-center gap-2"
+          {buyError && (
+            <p className="mb-4 text-sm text-red-600">{buyError}</p>
+          )}
+          <button
+            onClick={handleCheckout}
+            disabled={buying}
+            className="w-full md:w-auto px-6 py-3 bg-primary text-primary-foreground rounded-lg font-medium hover:bg-primary/90 transition flex items-center justify-center gap-2 disabled:opacity-60"
           >
-            Beli untuk {ea.currency} {ea.price}
+            {buying ? 'Memproses...' : `Beli untuk ${ea.currency} ${ea.price}`}
           </button>
         </div>
       </div>

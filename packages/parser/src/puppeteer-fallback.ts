@@ -21,6 +21,19 @@ export async function parseWithPuppeteer(html: string): Promise<PuppeteerParseRe
 
     const page = await browser.newPage();
 
+    // Hardening: laporan Strategy Tester murni lokal (dimuat via data URI),
+    // jadi tidak ada alasan untuk akses jaringan keluar. Blok semua request
+    // jaringan; hanya biarkan data: dan about:blank berjalan.
+    await page.setRequestInterception(true);
+    page.on('request', (request) => {
+      const protocol = new URL(request.url()).protocol;
+      if (protocol === 'data:' || protocol === 'about:') {
+        request.continue();
+      } else {
+        request.abort();
+      }
+    });
+
     // Set viewport agar konsisten
     await page.setViewport({ width: 1280, height: 800 });
 

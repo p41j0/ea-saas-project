@@ -26,6 +26,17 @@ export async function uploadBacktest(req: Request, res: Response) {
   const fileHash = crypto.createHash('sha256').update(fileBuffer).digest('hex');
   const htmlContent = fileBuffer.toString('utf-8');
 
+  // Sanitasi nama file: jangan pernah memakai nama mentah dari klien (bisa
+  // berisi path traversal seperti `../`). Ambil basename, buang karakter
+  // berbahaya, lalu tambahkan hash unik agar nama aman dan bebas tabrakan.
+  const safeName = file.originalname
+    .split(/[\\/]/)
+    .pop()
+    ?.replace(/[^a-zA-Z0-9._-]/g, '_')
+    .slice(0, 120) || 'backtest.html';
+  const storageName = `${crypto.randomUUID()}-${safeName}`;
+  const filePath = `uploads/${storageName}`;
+
   try {
     const ea = await pool.query('SELECT id FROM eas WHERE id = $1', [ea_id]);
     if (ea.rows.length === 0) {
@@ -37,7 +48,7 @@ export async function uploadBacktest(req: Request, res: Response) {
       `INSERT INTO backtest_data (ea_id, uploaded_by, file_name, file_path, file_hash, raw_html, status)
        VALUES ($1, $2, $3, $4, $5, $6, 'pending')
        RETURNING id`,
-      [ea_id, userId, file.originalname, `uploads/${file.originalname}`, fileHash, htmlContent]
+      [ea_id, userId, safeName, filePath, fileHash, htmlContent]
     );
 
     const backtestId = rows[0].id;
@@ -45,7 +56,7 @@ export async function uploadBacktest(req: Request, res: Response) {
     // Produce tugas parsing ke antrian Redis
     await produceParseJob({
       backtestId,
-      filePath: `uploads/${file.originalname}`,
+      filePath,
       html: htmlContent,
     });
 

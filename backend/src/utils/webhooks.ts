@@ -10,6 +10,8 @@ export interface WebhookVerificationResult {
   error?: string;
   /** ID unik untuk deduplikasi webhook (provider_payment_id). */
   providerPaymentId?: string;
+  /** Identifikasi pembayaran yang di-echo provider (mis. client_reference_id). */
+  referenceIds?: string[];
 }
 
 /**
@@ -115,7 +117,7 @@ export function verifyStripeWebhook(
   // Bandingkan dengan timing-safe comparison (hex ternormalisasi)
   if (constantTimeHexEqual(signature, expectedSignature)) {
     const providerPaymentId = extractStripePaymentId(body);
-    return { valid: true, providerPaymentId };
+    return { valid: true, providerPaymentId, referenceIds: extractStripeReferenceIds(body) };
   }
 
   return { valid: false, error: 'Signature tidak cocok' };
@@ -201,7 +203,9 @@ export function verifyXenditWebhook(
 }
 
 /**
- * Ekstrak payment ID dari payload Stripe.
+ * Ekstrak payment ID dari payload Stripe. Untuk event
+ * `checkout.session.completed`, id sesi ada di `data.object.id`; fallback
+ * ke `data.id` untuk event lain.
  */
 function extractStripePaymentId(body: string): string | undefined {
   let payload: Record<string, unknown>;
@@ -210,7 +214,29 @@ function extractStripePaymentId(body: string): string | undefined {
   } catch {
     return undefined;
   }
-  return (payload.data as Record<string, unknown>)?.id as string | undefined;
+  const data = payload.data as Record<string, unknown> | undefined;
+  const object = data?.object as Record<string, unknown> | undefined;
+  return (object?.id as string) || (data?.id as string);
+}
+
+/**
+ * Ekstrak identifikasi yang di-echo provider yang bisa kita jadikan acuan
+ * kembali ke pembayaran internal kita. Untuk Stripe, nilai ini adalah
+ * `client_reference_id` yang kita set saat checkout.
+ */
+function extractStripeReferenceIds(body: string): string[] {
+  let payload: Record<string, unknown>;
+  try {
+    payload = JSON.parse(body);
+  } catch {
+    return [];
+  }
+  const object = payload.data as Record<string, unknown> | undefined;
+  const refs: string[] = [];
+  const clientReferenceId = (object?.object as Record<string, unknown> | undefined)?.client_reference_id;
+  if (clientReferenceId) refs.push(String(clientReferenceId));
+  if (payload.client_reference_id) refs.push(String(payload.client_reference_id));
+  return refs;
 }
 
 /**
@@ -221,13 +247,68 @@ function extractMidtransPaymentId(payload: Record<string, unknown>): string | un
 }
 
 /**
+ * Bangun daftar kandidat `provider_payment_id` internal yang dipakai untuk
+ * mencocokkan webhook ke baris `payments` yang dibuat saat checkout.
+ *
+ * Identitas yang dibuat server saat checkout (`pay_<uuid>`) tidak sama dengan
+ * ID milik provider (mis. Stripe `evt_...`/`pi_...`). Provider yang mendukung
+ * meng-echo nilai kita kembali via field acuan:
+ *   - Stripe    -> `client_reference_id` (di object event)
+ *   - Midtrans  -> `order_id`
+ *   - Xendit    -> `reference_id`
+ */
+export function extractProviderPaymentIds(provider: string, payload: Record<string, unknown>): string[] {
+  const candidates: string[] = [];
+  const object = (payload.data as Record<string, unknown> | undefined)?.object as Record<string, unknown> | undefined;
+
+  if (provider === 'stripe') {
+    const crf = object?.client_reference_id ?? payload.client_reference_id;
+    if (crf) candidates.push(String(crf));
+    // fallback: id event/payment intent dari provider
+    if (object?.id) candidates.push(String(object.id));
+  } else if (provider === 'midtrans') {
+    if (payload.order_id) candidates.push(String(payload.order_id));
+    if (payload.transaction_id) candidates.push(String(payload.transaction_id));
+  } else if (provider === 'xendit') {
+    if (payload.reference_id) candidates.push(String(payload.reference_id));
+    if (payload.payment_id) candidates.push(String(payload.payment_id));
+    if (payload.id) candidates.push(String(payload.id));
+  }
+
+  // Selalu sertakan id mentah sebagai fallback untuk payload tanpa struktur di atas.
+  if (payload.provider_payment_id) candidates.push(String(payload.provider_payment_id));
+  return candidates;
+}
+
+/**
+ * Ekstrak status pembayaran dari payload per provider.
+ * Stripe menaruh status pada `data.object.payment_status`; Midtrans pada
+ * `transaction_status`; Xendit pada `status`.
+ */
+export function extractProviderStatus(provider: string, payload: Record<string, unknown>): string {
+  if (provider === 'stripe') {
+    const object = (payload.data as Record<string, unknown> | undefined)?.object as Record<string, unknown> | undefined;
+    return String(object?.payment_status ?? payload.payment_status ?? '');
+  }
+  if (provider === 'midtrans') {
+    return String(payload.transaction_status ?? '');
+  }
+  if (provider === 'xendit') {
+    return String(payload.status ?? '');
+  }
+  return '';
+}
+
+/**
  * Mapper untuk mengonversi status provider ke status internal.
+ * Nilai status sudah diekstrak per-provider (lihat extractProviderStatus),
+ * jadi mapper ini hanya memetakan nilai mentah ke enum internal.
  */
 export function mapProviderStatus(provider: string, status: string): string {
   const mappings: Record<string, Record<string, string>> = {
-    stripe: { succeeded: 'paid', failed: 'failed', pending: 'pending' },
-    midtrans: { capture: 'paid', deny: 'failed', pending: 'pending' },
-    xendit: { PAID: 'paid', FAILED: 'failed', PENDING: 'pending' },
+    stripe: { paid: 'paid', succeeded: 'paid', requires_payment_method: 'pending', pending: 'pending', failed: 'failed', canceled: 'failed', refunded: 'refunded' },
+    midtrans: { capture: 'paid', settlement: 'paid', success: 'paid', pending: 'pending', deny: 'failed', cancel: 'failed', expire: 'failed', failure: 'failed' },
+    xendit: { PAID: 'paid', COMPLETED: 'paid', SUCCEEDED: 'paid', PENDING: 'pending', FAILED: 'failed', EXPIRED: 'failed', VOIDED: 'failed' },
   };
   return mappings[provider]?.[status] ?? 'failed';
 }

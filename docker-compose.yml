@@ -127,6 +127,28 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  certbot:
+    image: certbot/certbot
+    volumes:
+      - ./certbot/conf:/etc/letsencrypt
+      - ./certbot/www:/var/www/certbot
+    # Pada boot, terbitkan sertifikat awal bila belum ada (webroot), lalu
+    # perbarui setiap 12 jam. `DOMAIN` & `EMAIL_ADMIN` dibaca dari .env.
+    entrypoint: >
+      /bin/sh -c '
+      trap exit TERM;
+      certbot certonly --webroot -w /var/www/certbot -d $${DOMAIN}
+        --email $${EMAIL_ADMIN} --agree-tos --no-eff-email --keep-until-expiring
+        || echo "certbot initial issuance skipped/failed (cek DOMAIN/EMAIL_ADMIN)";
+      while :; do
+        certbot renew --webroot -w /var/www/certbot --quiet;
+        sleep 12h & wait $${!};
+      done'
+    depends_on:
+      nginx:
+        condition: service_started
+    restart: unless-stopped
+
   nginx:
     image: nginx:alpine
     ports:
@@ -134,11 +156,8 @@ services:
       - "443:443"
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
-      # Dihidupkan setelah sertifikat ada. Kalau direktori ini tidak ada,
-      # Docker membuatnya kosong dan nginx gagal saat blok HTTPS dipakai.
-      # Jalankan dulu: certbot certonly --webroot -w ./certbot/www -d example.com
-      # - ./certbot/conf:/etc/letsencrypt:ro
-      # - ./certbot/www:/var/www/certbot:ro
+      - ./certbot/conf:/etc/letsencrypt:ro
+      - ./certbot/www:/var/www/certbot:ro
     depends_on:
       frontend:
         condition: service_started

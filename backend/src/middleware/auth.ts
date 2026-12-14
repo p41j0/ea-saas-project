@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
+import { pool } from '../db';
 
 export interface AuthRequest extends Request {
   user?: AccessTokenPayload;
@@ -28,9 +29,11 @@ function requireEnv(name: string): string {
 const JWT_SECRET: string = requireEnv('JWT_SECRET');
 
 /**
- * Middleware autentikasi JWT. Memverifikasi token dan melampirkan data user ke req.user.
+ * Middleware autentikasi JWT. Memverifikasi token, lalu memastikan akun masih
+ * aktif di database (is_active = true). Akun yang dinonaktifkan/revoke ditolak
+ * meskipun token lama belum kedaluwarsa.
  */
-export function authenticateJWT(req: AuthRequest, res: Response, next: NextFunction): void {
+export async function authenticateJWT(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
   const authHeader = req.headers.authorization;
   let token: string | undefined;
 
@@ -48,6 +51,14 @@ export function authenticateJWT(req: AuthRequest, res: Response, next: NextFunct
 
   try {
     const decoded = jwt.verify(token, JWT_SECRET) as AccessTokenPayload;
+
+    // Cek status aktif akun di database. Token valid saja tidak cukup: akun
+    // yang di-revoke / dinonaktifkan harus kehilangan akses segera.
+    const { rows } = await pool.query('SELECT is_active FROM users WHERE id = $1', [decoded.id]);
+    if (rows.length === 0 || !rows[0].is_active) {
+      res.status(401).json({ error: 'Akun tidak aktif atau tidak ditemukan' });
+      return;
+    }
 
     req.user = decoded;
     next();

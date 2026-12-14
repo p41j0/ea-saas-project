@@ -221,14 +221,14 @@ berikutnya. Jangan dianggap sudah aman:
 |---|--------|---------|
 | 1 | `backend/src/index.ts` | `cors()` terbuka untuk semua origin. Seharusnya daftar asal dari `FRONTEND_URL`. |
 | 2 | `backend/src/index.ts` | `app.set('trust proxy', ...)` belum disetel. Di belakang nginx, `express-rate-limit` menghitung limit per-IP proxy, bukan per user asli. |
-| 3 | `backend/src/db.ts` | Saat `DB_SSL=true`, `rejectUnauthorized: false` — sertifikat server tidak diverifikasi (MITM). |
-| 4 | `backend/src/controllers/payment.controller.ts:65` | Webhook pembayaran diterima tanpa verifikasi signature (hanya komentar "disederhanakan untuk contoh"). Siapa pun yang tahu URL bisa mengubah status payment. |
-| 5 | — | Tidak ada satu pun `INSERT INTO licenses` di repo: lisensi tidak pernah terbit dari alur pembelian, padahal `/api/license` sudah bisa memvalidasi dan mengikat akun ke lisensi yang (harusnya) sudah ada. |
-| 6 | `frontend/app/**` | Hampir semua halaman memakai data mock; tidak ada halaman yang memanggil `lib/api.ts`. |
-| 7 | `backend/src/controllers/backtest.controller.ts` | `file_path: \`uploads/${file.originalname}\`` memakai nama file mentah dari klien (bisa berisi `../`). Belum disanitasi; file juga tidak pernah benar-benar ditulis ke disk (memoryStorage). |
-| 8 | `backend/src/utils/audit.ts` | Kegagalan tulis audit ditelan (log saja) — audit bisa hilang tanpa jejak ke pemanggil. |
-| 9 | `nginx/nginx.conf` | Blok HTTPS/certbot masih terkomentasi; produksi butuh sertifikat + `DOMAIN` di `.env`. |
-| 10 | repo | Belum `git init`, belum ada CI. Lockfile dan `.gitignore` sudah siap. |
+| 3 | `backend/src/db.ts` | ~~Saat `DB_SSL=true`, `rejectUnauthorized: false`~~ **SELESAI:** `db.ts` kini memverifikasi sertifikat di production (rejectUnauthorized default true); opt-out eksplisit hanya via `DB_SSL_REJECT_UNAUTHORIZED=false` untuk dev self-signed. |
+| 4 | `backend/src/controllers/payment.controller.ts` | ~~Webhook tanpa verifikasi signature~~ **SELESAI (P0-3):** Stripe (HMAC-SHA256 + tolerance timestamp), Midtrans (MD5 orderId+status+grossAmount+key), dan Xendit (callback token) diverifikasi dengan timing-safe comparison; gagal verifikasi → 401. Diuji di `tests/webhooks.test.ts` & `tests/payment.controller.test.ts`. |
+| 5 | — | ~~Tidak ada `INSERT INTO licenses`~~ **SELESAI (P2-5/P2-6):** `activateSubscriptionAfterPayment` menerbitkan lisensi idempoten saat webhook `paid`; diuji end-to-end (checkout → paid → license → validate → bind). |
+| 6 | `frontend/app/**` | ~~Hampir semua halaman mock~~ **SELESAI (P2-2/3/4):** katalog/detail EA, dashboard user, dan admin memanggil `lib/api.ts`; tidak ada `MOCK_*` tersisa. |
+| 7 | `backend/src/controllers/backtest.controller.ts` | ~~`file_path` nama mentah~~ **SELESAI (P1-7):** nama file disanitasi (basename aman + UUID) mencegah path traversal. |
+| 8 | `backend/src/utils/audit.ts` | ~~Kegagalan tulis audit ditelan~~ **SELESAI:** `logAudit` kini fail-closed (melempar) secara default; jalur non-kritis (webhook) memakai `{ bestEffort: true }`. Diuji di `tests/audit.test.ts`. |
+| 9 | `nginx/nginx.conf` | ~~Blok HTTPS terkomentasi~~ **SELESAI (P1-1):** blok HTTPS aktif + redirect HTTP→HTTPS + service `certbot` renewal; live deployment tinggal isi `DOMAIN` di `.env` & terbitkan sertifikat. |
+| 10 | repo | ~~Belum `git init`, belum ada CI~~ **SELESAI:** repo sudah ter-init (HEAD `b6cad3b`) dan CI aktif di `.github/workflows/ci.yml` (build/lint/test/db-tests/docker-build + `npm audit`). |
 
 ---
 

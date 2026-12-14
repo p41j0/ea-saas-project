@@ -71,3 +71,7 @@ playwright-report/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# ---- Alat lokal (Kilo/agent) ------------------------------------------------
+# .kilo/ berisi state alat lokal (plans, agent-manager.json); tidak untuk di-commit.
+.kilo/

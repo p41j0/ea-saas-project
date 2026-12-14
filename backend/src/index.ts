@@ -17,6 +17,7 @@ import adminRoutes from './routes/admin.routes';
 import paymentRoutes from './routes/payment.routes';
 import brokerRoutes from './routes/broker.routes';
 import backtestRoutes from './routes/backtest.routes';
+import eaRoutes from './routes/ea.routes';
 
 const app = express();
 const PORT = process.env.PORT || 4000;
@@ -38,10 +39,41 @@ const globalLimiter = rateLimit({
   message: { error: 'Terlalu banyak permintaan, coba lagi nanti' },
 });
 
-app.use(helmet());
-// CORS hanya mengizinkan origin dari FRONTEND_URL
+app.disable('x-powered-by');
+app.use(helmet({
+  // Kebijakan Keamanan Konten yang restriktif untuk API JSON. Tidak ada
+  // sumber luar yang wajib dimuat; only allow ourselves.
+  contentSecurityPolicy: {
+    directives: {
+      defaultSrc: ["'self'"],
+      baseUri: ["'self'"],
+      fontSrc: ["'self'"],
+      imgSrc: ["'self'"],
+      scriptSrc: ["'self'"],
+      styleSrc: ["'self'", "'unsafe-inline'"],
+      objectSrc: ["'none'"],
+      upgradeInsecureRequests: [],
+    },
+  },
+  crossOriginEmbedderPolicy: false,
+}));
+// CORS hanya mengizinkan origin yang terdaftar di FRONTEND_URL (bisa daftar
+// dipisah koma). Origin lain ditolak tanpa credentials.
+const allowedOrigins = frontendUrl
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
 app.use(cors({
-  origin: frontendUrl,
+  origin(origin, callback) {
+    // izinkan request non-browser (tidak ada header Origin) seperti curl/backend
+    if (!origin) {
+      return callback(null, true);
+    }
+    if (allowedOrigins.includes(origin)) {
+      return callback(null, true);
+    }
+    return callback(new Error('Asal permintaan tidak diizinkan oleh CORS'));
+  },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization'],
@@ -94,6 +126,7 @@ app.use('/api/auth', authRoutes);
 app.use('/api/users', authenticateJWT, userRoutes);
 app.use('/api/license', licenseRoutes);
 app.use('/api/payments', paymentRoutes);
+app.use('/api/eas', eaRoutes);
 app.use('/api/brokers', brokerRoutes);
 app.use('/api/backtest', authenticateJWT, backtestRoutes);
 app.use('/api/admin', authenticateJWT, adminRoutes);

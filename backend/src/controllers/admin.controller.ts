@@ -44,6 +44,15 @@ export async function updateUserRole(req: Request, res: Response) {
     return res.status(400).json({ error: 'Role tidak valid' });
   }
 
+  // Hanya super_admin yang boleh menaikkan role menjadi super_admin atau admin.
+  // Admin biasa tidak boleh mengangkat/menurunkan role super_admin.
+  if (role === 'super_admin' && authReq.user.role !== 'super_admin') {
+    return res.status(403).json({ error: 'Hanya super_admin yang dapat menetapkan role super_admin' });
+  }
+  if (authReq.user.role !== 'super_admin' && authReq.user.role !== 'admin') {
+    return res.status(403).json({ error: 'Akses ditolak: role tidak diizinkan' });
+  }
+
   try {
     const { rows } = await pool.query(
       `UPDATE users SET role = $1, updated_at = NOW()
@@ -94,6 +103,20 @@ export async function uploadEA(req: Request, res: Response) {
   const authReq = req as any;
   const { name, slug, description, version, price, currency } = req.body;
 
+  // Validasi input sebelum menyentuh database.
+  if (!name || typeof name !== 'string' || name.trim().length === 0) {
+    return res.status(400).json({ error: 'Nama EA wajib diisi' });
+  }
+  if (!slug || typeof slug !== 'string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) {
+    return res.status(400).json({ error: 'Slug tidak valid (hanya huruf kecil, angka, dan strip)' });
+  }
+  if (price === undefined || price === null || typeof Number(price) !== 'number' || !Number.isFinite(Number(price)) || Number(price) < 0) {
+    return res.status(400).json({ error: 'Harga harus berupa angka positif' });
+  }
+  if (currency && (typeof currency !== 'string' || !/^[A-Z]{3}$/.test(currency))) {
+    return res.status(400).json({ error: 'Currency tidak valid' });
+  }
+
   try {
     const { rows } = await pool.query(
       `INSERT INTO eas (name, slug, description, version, price, currency, seller_id)
@@ -123,6 +146,10 @@ export async function updateEAPrice(req: Request, res: Response) {
   const { id } = req.params;
   const { price } = req.body;
   const authReq = req as any;
+
+  if (price === undefined || price === null || typeof Number(price) !== 'number' || !Number.isFinite(Number(price)) || Number(price) < 0) {
+    return res.status(400).json({ error: 'Harga harus berupa angka non-negatif' });
+  }
 
   try {
     const { rows } = await pool.query(
@@ -244,6 +271,24 @@ export async function manageBroker(req: Request, res: Response) {
   const authReq = req as any;
   const { id } = req.params;
   const { name, logo_url, website_url, referral_url, admin_rating, description, is_active } = req.body;
+
+  // Validasi input sebelum menyentuh database.
+  if (!name || typeof name !== 'string' || name.trim().length === 0) {
+    return res.status(400).json({ error: 'Nama broker wajib diisi' });
+  }
+  if (referral_url && (typeof referral_url !== 'string' || !/^https?:\/\/.+/.test(referral_url))) {
+    return res.status(400).json({ error: 'referral_url tidak valid' });
+  }
+  if (website_url && (typeof website_url !== 'string' || !/^https?:\/\/.+/.test(website_url))) {
+    return res.status(400).json({ error: 'website_url tidak valid' });
+  }
+  if (logo_url && (typeof logo_url !== 'string' || !/^https?:\/\/.+/.test(logo_url))) {
+    return res.status(400).json({ error: 'logo_url tidak valid' });
+  }
+  if (admin_rating !== undefined && admin_rating !== null &&
+      (typeof Number(admin_rating) !== 'number' || !Number.isFinite(Number(admin_rating)) || Number(admin_rating) < 0 || Number(admin_rating) > 5)) {
+    return res.status(400).json({ error: 'admin_rating harus antara 0 dan 5' });
+  }
 
   try {
     let result;

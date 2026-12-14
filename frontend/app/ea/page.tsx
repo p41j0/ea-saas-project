@@ -3,20 +3,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { get } from '@/lib/api';
-
-interface EA {
-  id: string;
-  name: string;
-  slug: string;
-  description: string;
-  price: number;
-  currency: string;
-  ea_score: number;
-  risk_grade: string;
-  is_featured: boolean;
-  tags: string[];
-  version: string;
-}
+import type { EA } from '@/lib/types';
 
 const GRADE_COLORS: Record<string, string> = {
   A: 'bg-green-100 text-green-800',
@@ -31,29 +18,25 @@ export default function EaCatalogPage() {
   const [error, setError] = useState('');
 
   useEffect(() => {
-    // Fetch EAs from API - endpoint belum ada, gunakan mock sementara
+    let cancelled = false;
     const fetchEas = async () => {
       setLoading(true);
       try {
-        // TODO: API endpoint /api/eas belum ada, gunakan data statis
-        // const data = await get<{ eas: EA[] }>('/api/eas');
-        // setEas(data.eas);
-        
-        // Mock data sementara
-        setEas([
-          { id: '1', name: 'Golden Scalper EA', slug: 'golden-scalper-ea', description: 'Scalping EA profesional untuk XAUUSD...', price: 99, currency: 'USD', ea_score: 88, risk_grade: 'A', is_featured: true, tags: ['scalping'], version: '1.2.0' },
-          { id: '2', name: 'Trend Master Pro', slug: 'trend-master-pro', description: 'Trend following EA...', price: 149, currency: 'USD', ea_score: 72, risk_grade: 'B', is_featured: true, tags: ['trend_following'], version: '2.0.0' },
-          { id: '3', name: 'Grid Recovery System', slug: 'grid-recovery-system', description: 'Grid trading system...', price: 199, currency: 'USD', ea_score: 45, risk_grade: 'C', is_featured: false, tags: ['grid'], version: '3.0.0' },
-          { id: '4', name: 'Martingale Pro EA', slug: 'martingale-pro-ea', description: 'Martingale system...', price: 249, currency: 'USD', ea_score: 38, risk_grade: 'D', is_featured: false, tags: ['martingale'], version: '1.5.0' },
-        ]);
+        const data = await get<{ eas: EA[] }>('/api/eas');
+        if (cancelled) return;
+        setEas(data.eas);
       } catch (err: any) {
+        if (cancelled) return;
         setError(err.message || 'Gagal memuat katalog EA');
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     };
 
     fetchEas();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   return (

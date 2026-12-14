@@ -79,6 +79,19 @@ jobs:
         working-directory: frontend
         run: npm run build
 
+      # Pemeriksaan dependensi: gagalkan CI bila ada kerentanan level high/critical.
+      - name: Audit backend dependencies
+        working-directory: backend
+        run: npm audit --audit-level=high
+
+      - name: Audit parser dependencies
+        working-directory: packages/parser
+        run: npm audit --audit-level=high
+
+      - name: Audit frontend dependencies
+        working-directory: frontend
+        run: npm audit --audit-level=high
+
   lint:
     needs: build
     runs-on: ubuntu-latest
@@ -132,6 +145,111 @@ jobs:
         working-directory: packages/parser
         run: npm ci
 
+      - name: Install backend dependencies
+        working-directory: backend
+        run: npm ci
+
       - name: Run parser tests
         working-directory: packages/parser
         run: npm test
+
+      - name: Run backend tests
+        working-directory: backend
+        run: npm test
+
+  # Validasi migrasi & seed terhadap PostgreSQL sungguhan (service container).
+  db-tests:
+    needs: build
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_DB: easaas
+          POSTGRES_USER: easaas
+          POSTGRES_PASSWORD: ci_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U easaas -d easaas"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      DATABASE_URL: postgresql://easaas:ci_password@localhost:5432/easaas
+      JWT_SECRET: ci-test-secret
+      PUPPETEER_SKIP_DOWNLOAD: 'true'
+      PUPPETEER_SKIP_CHROMIUM_DOWNLOAD: 'true'
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20.x'
+          cache: 'npm'
+          cache-dependency-path: |
+            backend/package-lock.json
+            frontend/package-lock.json
+            packages/parser/package-lock.json
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: npm ci
+
+      - name: Install parser dependencies
+        working-directory: packages/parser
+        run: npm ci
+
+      - name: Build parser
+        working-directory: packages/parser
+        run: npm run build
+
+      - name: Run migrations
+        working-directory: backend
+        run: npm run migrate
+
+      - name: Run seed
+        working-directory: backend
+        run: npm run seed
+
+      # Smoke test: pastikan tabel & data seed bisa dibaca.
+      - name: Verify seeded data
+        working-directory: backend
+        run: |
+          node -e '
+            const { Pool } = require("pg");
+            const p = new Pool({ connectionString: process.env.DATABASE_URL });
+            (async () => {
+              const eas = await p.query("SELECT COUNT(*) FROM eas");
+              const users = await p.query("SELECT email FROM users WHERE role = " + String.fromCharCode(39) + "super_admin" + String.fromCharCode(39));
+              if (Number(eas.rows[0].count) < 1) throw new Error("seed eas kosong");
+              if (users.rows.length === 0) throw new Error("seed admin tidak ada");
+              console.log("db-tests OK: eas=" + eas.rows[0].count + ", admin=" + users.rows[0].email);
+              await p.end();
+            })().catch(e => { console.error(e); process.exit(1); });
+          '
+
+  # Validasi bahwa seluruh Dockerfile masih bisa dibangun.
+  docker-build:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build backend image
+        run: docker build -f backend/Dockerfile -t easaas-backend:ci .
+
+      - name: Build frontend image
+        run: |
+          docker build \
+            -f frontend/Dockerfile \
+            --build-arg NEXT_PUBLIC_API_URL=${{ vars.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api' }} \
+            --build-arg NEXT_PUBLIC_SITE_URL=${{ vars.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000' }} \
+            -t easaas-frontend:ci frontend
+
+      - name: Build parser-worker image
+        run: docker build -f packages/parser/Dockerfile -t easaas-parser:ci packages/parser

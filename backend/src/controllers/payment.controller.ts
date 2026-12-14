@@ -7,6 +7,8 @@ import {
   verifyMidtransWebhook,
   verifyXenditWebhook,
   WebhookVerificationResult,
+  extractProviderPaymentIds,
+  extractProviderStatus,
   mapProviderStatus,
 } from '../utils/webhooks';
 
@@ -58,10 +60,19 @@ export async function createCheckout(req: Request, res: Response) {
 
     // Buat subscription record (pending until payment confirmed)
     const endsAt = plan === 'lifetime' ? null : new Date(Date.now() + getPlanDuration(plan));
-    await pool.query(
+    const { rows: subscriptionRows } = await pool.query(
       `INSERT INTO subscriptions (user_id, plan, status, ends_at, payment_id)
-       VALUES ($1, $2, 'pending', $3, $4)`,
+       VALUES ($1, $2, 'pending', $3, $4)
+       RETURNING id`,
       [userId, plan, endsAt, payment.id]
+    );
+
+    // Isi payments.subscription_id agar relasi payment<->subscription punya
+    // satu sumber truth (sebelumnya hanya via subscriptions.payment_id).
+    const subscriptionId = subscriptionRows[0].id;
+    await pool.query(
+      'UPDATE payments SET subscription_id = $1 WHERE id = $2',
+      [subscriptionId, payment.id]
     );
 
     await logAudit({
@@ -105,12 +116,6 @@ export async function handleWebhook(req: Request, res: Response) {
       const stripeSignature = req.headers['stripe-signature'] as string | undefined;
       const stripeWebhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
       verification = verifyStripeWebhook(rawBody, stripeSignature, stripeWebhookSecret);
-      
-      // Extract provider_payment_id dari Stripe event data
-      if (verification.valid) {
-        const eventData = JSON.parse(rawBody);
-        verification.providerPaymentId = eventData.data?.id || eventData.data?.object?.id;
-      }
     } else if (provider === 'midtrans') {
       const midtransSignature = req.headers['x-signature'] as string | undefined;
       const callbackKey = process.env.MIDTRANS_CALLBACK_KEY;
@@ -119,11 +124,6 @@ export async function handleWebhook(req: Request, res: Response) {
       const callbackToken = req.headers['x-callback-token'] as string | undefined;
       const webhookCallbackToken = process.env.XENDIT_WEBHOOK_CALLBACK_TOKEN;
       verification = verifyXenditWebhook(callbackToken, webhookCallbackToken);
-      if (verification.valid) {
-        // Xendit mengirim payment_id di body
-        const eventData = JSON.parse(rawBody);
-        verification.providerPaymentId = eventData.payment_id || eventData.reference_id || eventData.id;
-      }
     } else {
       verification = { valid: false, error: `Provider webhook ${provider} tidak didukung` };
     }
@@ -145,39 +145,44 @@ export async function handleWebhook(req: Request, res: Response) {
       return res.json({ received: true, message: 'Webhook already processed' });
     }
 
-    // Update payment status berdasarkan payload
-    const providerPaymentId = verification.providerPaymentId || payload.provider_payment_id || payload.id || payload.reference;
-    const status = mapProviderStatus(provider, payload.status);
+    // Status internal dari payload (Stripe: data.object.payment_status, dll.)
+    const status = mapProviderStatus(provider, extractProviderStatus(provider, payload));
 
-    const { rows } = await pool.query(
+    // Kandidat provider_payment_id internal untuk mencocokkan ke baris
+    // payments yang dibuat saat checkout. ID yang dibuat server (`pay_<uuid>`)
+    // di-echo provider via field acuan (client_reference_id/order_id/reference_id).
+    const candidates = extractProviderPaymentIds(provider, payload);
+    const matchedPayment = await pool.query(
       `UPDATE payments
-       SET status = $1, provider_payment_id = $2, webhook_payload = $3,
+       SET status = $1,
+           provider_payment_id = $2,
+           webhook_payload = $3,
            paid_at = CASE WHEN $1 = 'paid' THEN NOW() ELSE paid_at END,
            updated_at = NOW()
-       WHERE provider = $4 AND provider_payment_id = $5
+       WHERE provider = $4 AND provider_payment_id = ANY($5::text[])
        RETURNING id, user_id, ea_id, status`,
-      [status, providerPaymentId, JSON.stringify(payload), provider, providerPaymentId]
+      [status, verification.providerPaymentId ?? candidates[0], JSON.stringify(payload), provider, candidates.length ? candidates : [null]]
     );
 
-    if (rows.length === 0) {
+    if (matchedPayment.rows.length === 0) {
       // Payment tidak ditemukan - record webhook sebagai failed (idempoten)
       await pool.query(
         `INSERT INTO webhook_events (provider, provider_event_id, provider_payment_id, status, payload)
          VALUES ($1, $2, $3, 'failed', $4)
          ON CONFLICT (provider, provider_event_id) DO NOTHING`,
-        [provider, providerEventId, providerPaymentId, JSON.stringify(payload)]
+        [provider, providerEventId, verification.providerPaymentId ?? candidates[0], JSON.stringify(payload)]
       );
       return res.status(404).json({ error: 'Payment not found' });
     }
 
-    const payment = rows[0];
+    const payment = matchedPayment.rows[0];
 
     // Record webhook event untuk idempotency
     await pool.query(
       `INSERT INTO webhook_events (provider, provider_event_id, provider_payment_id, status, processed_at, payload)
-       VALUES ($1, $2, $3, 'processed', CASE WHEN $1 = 'paid' THEN NOW() ELSE NOW() END, $4)
+       VALUES ($1, $2, $3, 'processed', NOW(), $4)
        ON CONFLICT (provider, provider_event_id) DO NOTHING`,
-      [provider, providerEventId, providerPaymentId, JSON.stringify(payload)]
+      [provider, providerEventId, verification.providerPaymentId ?? candidates[0], JSON.stringify(payload)]
     );
 
     // Jika pembayaran berhasil, aktifkan subscription dan terbitkan lisensi
@@ -190,10 +195,10 @@ export async function handleWebhook(req: Request, res: Response) {
       action: 'webhook_received',
       entityType: 'payment',
       entityId: payment.id,
-      newValues: { provider, providerPaymentId, status, ea_id: payment.ea_id },
+      newValues: { provider, providerPaymentId: verification.providerPaymentId ?? candidates[0], status, ea_id: payment.ea_id },
       ipAddress: req.ip,
       userAgent: req.headers['user-agent'],
-    });
+    }, { bestEffort: true });
 
     return res.json({ received: true });
   } catch (err: any) {
@@ -276,7 +281,7 @@ async function activateSubscriptionAfterPayment(paymentId: string, userId: strin
     const plan = paymentResult.rows[0]?.plan || 'lifetime';
 
     // Aktifkan subscription
-    await client.query(
+    const activated = await client.query(
       `UPDATE subscriptions
        SET status = 'active', starts_at = NOW(),
            ends_at = CASE
@@ -285,9 +290,22 @@ async function activateSubscriptionAfterPayment(paymentId: string, userId: strin
              WHEN $1 = 'yearly' THEN NOW() + interval '365 days'
            END,
            updated_at = NOW()
-       WHERE payment_id = $2 AND user_id = $3`,
+       WHERE payment_id = $2 AND user_id = $3
+       RETURNING id`,
       [plan, paymentId, userId]
     );
+
+    // Isi payments.subscription_id dengan id subscription hasil aktivasi
+    // (FK payments.subscription_id -> subscriptions.id), bukan id payment.
+    const activatedSubscriptionId = activated.rows[0]?.id;
+    if (activatedSubscriptionId) {
+      await client.query(
+        `UPDATE payments
+         SET subscription_id = COALESCE(subscription_id, $1)
+         WHERE id = $2`,
+        [activatedSubscriptionId, paymentId]
+      );
+    }
 
     // Terbitkan lisensi baru (idempoten - ON CONFLICT DO NOTHING)
     const licenseKey = generateLicenseKey();

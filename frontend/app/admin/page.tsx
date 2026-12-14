@@ -1,32 +1,78 @@
-import { DollarSign, Users, ShieldAlert, LayoutGrid, BarChart3, Settings } from 'lucide-react';
+'use client';
 
-export const metadata = {
-  title: 'Admin Panel - EA SaaS',
-};
+import { useEffect, useState } from 'react';
+import { DollarSign, Users, ShieldAlert, LayoutGrid } from 'lucide-react';
+import { get } from '@/lib/api';
 
-interface AdminDashboardProps {
-  searchParams?: Promise<{ [key: string]: string | string[] | undefined }>;
+interface DashboardStats {
+  total_users: number;
+  total_eas: number;
+  active_licenses: number;
+  total_revenue: number;
 }
 
-const STATS = [
-  { title: 'Total Pengguna', value: '1,234', icon: <Users className="w-5 h-5 text-blue-600" />, color: 'bg-blue-100 text-blue-800' },
-  { title: 'EA Tersedia', value: '45', icon: <LayoutGrid className="w-5 h-5 text-purple-600" />, color: 'bg-purple-100 text-purple-800' },
-  { title: 'Lisensi Aktif', value: '890', icon: <ShieldAlert className="w-5 h-5 text-green-600" />, color: 'bg-green-100 text-green-800' },
-  { title: 'Pendapatan', value: '$45,230', icon: <DollarSign className="w-5 h-5 text-orange-600" />, color: 'bg-orange-100 text-orange-800' },
-];
+interface AdminUser {
+  id: string;
+  email: string;
+  full_name: string | null;
+  role: string;
+  is_active: boolean;
+  created_at: string;
+}
 
-const MOCK_USERS = [
-  { id: 1, name: 'Admin Sistem', email: 'admin@easaas.local', role: 'super_admin', status: 'Aktif' },
-  { id: 2, name: 'Contoh Pembeli', email: 'buyer@easaas.local', role: 'user', status: 'Aktif' },
-];
+interface AdminEa {
+  id: string;
+  name: string;
+  slug: string;
+  price: number;
+  currency: string;
+  ea_score: number;
+  risk_grade: string;
+  is_active: boolean;
+}
 
-const MOCK_EAS = [
-  { id: 1, name: 'Golden Scalper EA', price: '$99', score: 88, grade: 'A', status: 'Aktif' },
-  { id: 2, name: 'Trend Master Pro', price: '$149', score: 72, grade: 'B', status: 'Aktif' },
-  { id: 3, name: 'Grid Recovery System', price: '$199', score: 45, grade: 'C', status: 'Aktif' },
-];
+export default function AdminDashboard() {
+  const [stats, setStats] = useState<DashboardStats | null>(null);
+  const [users, setUsers] = useState<AdminUser[]>([]);
+  const [eas, setEas] = useState<AdminEa[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
-export default function AdminDashboard({ searchParams }: AdminDashboardProps) {
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const [statsData, usersData, easData] = await Promise.all([
+          get<DashboardStats>('/api/admin/dashboard'),
+          get<{ users: AdminUser[] }>('/api/admin/users'),
+          get<{ eas: AdminEa[] }>('/api/admin/eas'),
+        ]);
+        if (cancelled) return;
+        setStats(statsData);
+        setUsers(usersData.users);
+        setEas(easData.eas);
+      } catch (err: any) {
+        if (cancelled) return;
+        setError(err.message || 'Gagal memuat data admin');
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  if (loading) return <div className="min-h-screen bg-background p-8">Memuat data...</div>;
+  if (error) return <div className="min-h-screen bg-background p-8 text-red-600">{error}</div>;
+
+  const STATS = [
+    { title: 'Total Pengguna', value: String(stats?.total_users ?? 0), icon: <Users className="w-5 h-5 text-blue-600" />, color: 'bg-blue-100 text-blue-800' },
+    { title: 'EA Tersedia', value: String(stats?.total_eas ?? 0), icon: <LayoutGrid className="w-5 h-5 text-purple-600" />, color: 'bg-purple-100 text-purple-800' },
+    { title: 'Lisensi Aktif', value: String(stats?.active_licenses ?? 0), icon: <ShieldAlert className="w-5 h-5 text-green-600" />, color: 'bg-green-100 text-green-800' },
+    { title: 'Pendapatan', value: `$${(stats?.total_revenue ?? 0).toLocaleString('id-ID')}`, icon: <DollarSign className="w-5 h-5 text-orange-600" />, color: 'bg-orange-100 text-orange-800' },
+  ];
+
   return (
     <div className="min-h-screen bg-background">
       <nav className="border-b border-border bg-background/95 backdrop-blur sticky top-0 z-50">
@@ -104,9 +150,9 @@ export default function AdminDashboard({ searchParams }: AdminDashboardProps) {
                     </tr>
                   </thead>
                   <tbody>
-                    {MOCK_USERS.map((u) => (
+                    {users.map((u) => (
                       <tr key={u.id} className="border-b border-border hover:bg-muted/50 transition">
-                        <td className="px-4 py-3">{u.name}</td>
+                        <td className="px-4 py-3">{u.full_name || '-'}</td>
                         <td className="px-4 py-3">{u.email}</td>
                         <td className="px-4 py-3">
                           <span className={`px-2 py-1 rounded-full text-xs font-medium ${u.role === 'super_admin' ? 'bg-red-100 text-red-800' : 'bg-blue-100 text-blue-800'}`}>
@@ -114,8 +160,8 @@ export default function AdminDashboard({ searchParams }: AdminDashboardProps) {
                           </span>
                         </td>
                         <td className="px-4 py-3">
-                          <span className={`px-2 py-1 rounded-full text-xs font-medium bg-green-100 text-green-800`}>
-                            {u.status}
+                          <span className={`px-2 py-1 rounded-full text-xs font-medium ${u.is_active ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'}`}>
+                            {u.is_active ? 'Aktif' : 'Nonaktif'}
                           </span>
                         </td>
                       </tr>
@@ -129,17 +175,17 @@ export default function AdminDashboard({ searchParams }: AdminDashboardProps) {
           <div className="bg-card p-6 rounded-xl border border-border shadow-sm h-fit">
             <h3 className="font-semibold mb-4">EA Terbaru</h3>
             <div className="space-y-4">
-              {MOCK_EAS.map((ea) => (
+              {eas.map((ea) => (
                 <div key={ea.id} className="flex items-center justify-between p-3 rounded-lg border border-border bg-muted/50">
                   <div>
                     <div className="font-medium">{ea.name}</div>
-                    <div className="text-xs text-muted-foreground">{ea.price}</div>
+                    <div className="text-xs text-muted-foreground">{ea.currency} {ea.price}</div>
                   </div>
                   <div className="flex items-center gap-2">
-                    <span className={`px-2 py-1 rounded-full text-xs font-medium ${ea.grade === 'A' ? 'bg-green-100 text-green-800' : ea.grade === 'B' ? 'bg-blue-100 text-blue-800' : 'bg-yellow-100 text-yellow-800'}`}>
-                      {ea.grade}
+                    <span className={`px-2 py-1 rounded-full text-xs font-medium ${ea.risk_grade === 'A' ? 'bg-green-100 text-green-800' : ea.risk_grade === 'B' ? 'bg-blue-100 text-blue-800' : 'bg-yellow-100 text-yellow-800'}`}>
+                      {ea.risk_grade}
                     </span>
-                    <span className="text-xs font-medium">{ea.score}/100</span>
+                    <span className="text-xs font-medium">{ea.ea_score}/100</span>
                   </div>
                 </div>
               ))}

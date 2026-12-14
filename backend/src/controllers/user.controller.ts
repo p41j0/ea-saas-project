@@ -65,7 +65,11 @@ export async function getMyLicenses(req: Request, res: Response) {
     const { rows } = await pool.query(
       `SELECT l.id, l.license_key, l.max_accounts, l.expires_at, l.is_active,
               l.revoked_at, l.version, l.created_at,
-              e.name as ea_name, e.price as ea_price
+              e.name as ea_name, e.price as ea_price,
+              COALESCE(
+                (SELECT json_agg(account_number) FROM license_accounts la WHERE la.license_id = l.id),
+                '[]'::jsonb
+              ) as bound_accounts
        FROM licenses l
        JOIN eas e ON l.ea_id = e.id
        WHERE l.user_id = $1
@@ -73,7 +77,14 @@ export async function getMyLicenses(req: Request, res: Response) {
       [userId]
     );
 
-    return res.json({ licenses: rows });
+    // bound_accounts datang sebagai array JSON dari json_agg; normalisasi
+    // ke array string agar konsisten dipakai di frontend.
+    const licenses = rows.map((r) => ({
+      ...r,
+      bound_accounts: Array.isArray(r.bound_accounts) ? r.bound_accounts : [],
+    }));
+
+    return res.json({ licenses });
   } catch (err: any) {
     console.error(err);
     return res.status(500).json({ error: 'Gagal memuat lisensi' });
